@@ -691,7 +691,7 @@ function Test-MiniMaxText {
 
 function Select-ModelChoices {
     param([string[]]$ModelIds)
-    $current = @('minimax-m3.1-flash', 'minimax-m3.1-flash:free', 'minimax-m3.1-flash-free', 'minimax-m3')
+    $current = @('minimax-m3.1-flash', 'minimax-m3.1-flash:free', 'minimax-m3.1-flash-free', 'minimax-m3', 'minimax-m4')
     $choices = @($ModelIds | Where-Object {
         $_ -and ((-not (Test-MiniMaxText $_)) -or ($current -contains ($_ -split '/')[-1]))
     })
@@ -710,7 +710,7 @@ function Get-ModelMetadata {
         cost          = Get-ModelCost $ModelId
     }
     # Gateway metadata must follow that gateway's contract.
-    if ((Test-DirectMiniMax $BaseUrl) -and $ModelId -cin @('MiniMax-M3.1-Flash', 'MiniMax-M3')) {
+    if ((Test-DirectMiniMax $BaseUrl) -and $ModelId -cin @('MiniMax-M3.1-Flash', 'MiniMax-M3', 'MiniMax-M4')) {
         $meta.contextWindow = 1000000
         $meta.maxTokens = 524288
         $meta.input = @('text', 'image', 'video')
@@ -718,6 +718,9 @@ function Get-ModelMetadata {
         if ($ModelId -ceq 'MiniMax-M3') {
             # Standard tier up to 512k; longer prompts have tiered pricing.
             $meta.cost = @{ input = 0.30; output = 1.20; cacheRead = 0.06; cacheWrite = $null }
+        } elseif ($ModelId -ceq 'MiniMax-M4') {
+            $meta.maxTokens = 262144
+            $meta.cost = @{ input = 0.80; output = 3.10; cacheRead = 0.05; cacheWrite = $null }
         }
     }
     return $meta
@@ -1309,7 +1312,7 @@ function Sync-OpenClawAPIModels {
                 $nm = $template.PSObject.Copy()
                 $nm.id = $rid
                 if ($nm.name) { $nm.name = "$pname / $rid" }
-                if ((Test-DirectMiniMax $pval.baseUrl) -and $rid -cin @('MiniMax-M3.1-Flash', 'MiniMax-M3')) {
+                if ((Test-DirectMiniMax $pval.baseUrl) -and $rid -cin @('MiniMax-M3.1-Flash', 'MiniMax-M3', 'MiniMax-M4')) {
                     $meta = Get-ModelMetadata $rid $pval.baseUrl
                     foreach ($key in $meta.Keys) {
                         $nm | Add-Member -NotePropertyName $key -NotePropertyValue $meta[$key] -Force

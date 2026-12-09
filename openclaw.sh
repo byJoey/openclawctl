@@ -713,7 +713,7 @@ for name, provider in list(providers.items()):
     import re
     def minimax_text(mid):
         return bool(re.match(r'minimax-(?:m\d|text)', mid.rsplit('/', 1)[-1], re.I))
-    current = {'minimax-m3.1-flash', 'minimax-m3.1-flash:free', 'minimax-m3.1-flash-free', 'minimax-m3'}
+    current = {'minimax-m3.1-flash', 'minimax-m3.1-flash:free', 'minimax-m3.1-flash-free', 'minimax-m3', 'minimax-m4'}
     direct_minimax = base_url.rstrip('/') in ('https://api.minimax.io/v1', 'https://api.minimaxi.com/v1')
     minimax_provider = direct_minimax or any(minimax_text(mid) for mid in remote_ids) or any(
         minimax_text(str(m.get('id', ''))) for m in model_list if isinstance(m, dict))
@@ -749,12 +749,16 @@ for name, provider in list(providers.items()):
         nm['id'] = mid
         if isinstance(nm.get('name'), str):
             nm['name'] = f'{name} / {mid}'
-        if direct_minimax and mid in ('MiniMax-M3.1-Flash', 'MiniMax-M3'):
+        if direct_minimax and mid in ('MiniMax-M3.1-Flash', 'MiniMax-M3', 'MiniMax-M4'):
             # Do not inherit an unrelated template's limits or pricing.
-            nm.update(contextWindow=1000000, maxTokens=524288, input=['text', 'image', 'video'])
-            nm['cost'] = ({'input': 0.15, 'output': 0.60, 'cacheRead': 0.015, 'cacheWrite': None}
-                          if mid == 'MiniMax-M3.1-Flash' else
-                          {'input': 0.30, 'output': 1.20, 'cacheRead': 0.06, 'cacheWrite': None})
+            prices = {
+                'MiniMax-M3.1-Flash': (524288, 0.15, 0.60, 0.015),
+                'MiniMax-M3': (524288, 0.30, 1.20, 0.06),
+                'MiniMax-M4': (262144, 0.80, 3.10, 0.05),
+            }
+            limit, price_in, price_out, cache_read = prices[mid]
+            nm.update(contextWindow=1000000, maxTokens=limit, input=['text', 'image', 'video'])
+            nm['cost'] = {'input': price_in, 'output': price_out, 'cacheRead': cache_read, 'cacheWrite': None}
         new_models.append(nm)
 
     if not new_models:
@@ -1399,7 +1403,7 @@ lines = sys.stdin.read().splitlines()
 def model_id(line):
     return line.split()[0].rsplit("/", 1)[-1].lower() if line.strip() else ""
 def legacy(mid):
-    return bool(re.match(r"minimax-(?:m\d|text)", mid)) and mid not in ("minimax-m3.1-flash", "minimax-m3.1-flash:free", "minimax-m3.1-flash-free", "minimax-m3")
+    return bool(re.match(r"minimax-(?:m\d|text)", mid)) and mid not in ("minimax-m3.1-flash", "minimax-m3.1-flash:free", "minimax-m3.1-flash-free", "minimax-m3", "minimax-m4")
 lines = [line for line in lines if line.strip() and not legacy(model_id(line))]
 lines.sort(key=lambda line: 0 if model_id(line) in ("minimax-m3.1-flash", "minimax-m3.1-flash:free", "minimax-m3.1-flash-free") else 1)
 print("\n".join(lines))
@@ -1486,7 +1490,7 @@ except Exception:
 			case "${base_url%/}" in
 				https://api.minimax.io/v1|https://api.minimaxi.com/v1)
 					case "$model_id" in
-						MiniMax-M3.1-Flash|MiniMax-M3)
+						MiniMax-M3.1-Flash|MiniMax-M3|MiniMax-M4)
 							context_window=1000000
 							max_tokens=524288
 							input_modalities='["text", "image", "video"]'
@@ -1495,6 +1499,9 @@ except Exception:
 							if [[ "$model_id" == MiniMax-M3 ]]; then
 								# Standard tier up to 512k; longer prompts have tiered pricing.
 								input_cost=0.30; output_cost=1.20; cache_read=0.06
+							elif [[ "$model_id" == MiniMax-M4 ]]; then
+								max_tokens=262144
+								input_cost=0.80; output_cost=3.10; cache_read=0.05
 							fi
 							;;
 					esac

@@ -14,8 +14,9 @@ ROOT = Path(__file__).resolve().parents[1]
 SOURCE = (ROOT / "openclaw.sh").read_text()
 FLASH = "MiniMax-M3.1-Flash"
 M3 = "MiniMax-M3"
+M4 = "MiniMax-M4"
 LEGACY = "MiniMax-M2.7"
-REMOTE = [LEGACY, "MiniMax-M2.5", "custom-model", M3, FLASH, "speech-2.8-hd"]
+REMOTE = [LEGACY, "MiniMax-M2.5", "custom-model", M3, M4, FLASH, "speech-2.8-hd"]
 
 
 def function(name):
@@ -66,17 +67,23 @@ class ModelConfigTests(unittest.TestCase):
                 self.assertEqual(provider["api"], "openai-completions")
                 self.assertEqual(provider["baseUrl"], url)
                 ids = [m["id"] for m in provider["models"]]
-                self.assertEqual(ids, [FLASH, "custom-model", M3, "speech-2.8-hd"])
+                self.assertEqual(ids, [FLASH, "custom-model", M3, M4, "speech-2.8-hd"])
                 flash = provider["models"][0]
                 if "gateway" not in url:
                     self.assertEqual(flash["contextWindow"], 1000000)
                     self.assertEqual(flash["maxTokens"], 524288)
                     self.assertEqual(flash["input"], ["text", "image", "video"])
                     self.assertEqual(flash["cost"], {"input": .15, "output": .6, "cacheRead": .015, "cacheWrite": None})
+                    m4 = provider["models"][3]
+                    self.assertEqual(m4["contextWindow"], 1000000)
+                    self.assertEqual(m4["maxTokens"], 262144)
+                    self.assertEqual(m4["input"], ["text", "image", "video"])
+                    self.assertEqual(m4["cost"], {"input": .8, "output": 3.1, "cacheRead": .05, "cacheWrite": None})
                     m3 = provider["models"][2]
                     self.assertEqual(m3["cost"]["input"], .3)
                 else:
                     self.assertEqual(flash["contextWindow"], 1048576)
+                    self.assertEqual(provider["models"][3]["contextWindow"], 1048576)
                 self.assertNotIn("model", result["agents"]["defaults"])
 
     def test_import_preserves_saved_custom_legacy_and_overrides(self):
@@ -173,6 +180,8 @@ class ModelConfigTests(unittest.TestCase):
         self.assertEqual(models[LEGACY], provider["models"][0])
         self.assertIn("private-alias", models)
         self.assertEqual(models[FLASH]["maxTokens"], 524288)
+        self.assertEqual(models[M4]["maxTokens"], 262144)
+        self.assertEqual(models[M4]["cost"], {"input": .8, "output": 3.1, "cacheRead": .05, "cacheWrite": None})
         self.assertEqual(result["agents"]["defaults"]["model"], defaults["model"])
         self.assertNotIn("MiniMax-M2.5", models)
 
