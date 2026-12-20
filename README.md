@@ -171,3 +171,7 @@ Qwen 用的是 device flow，只需要在浏览器里输入授权码，两端都
 openclaw.sh              macOS / Linux 主脚本
 openclaw.ps1             Windows 主脚本
 ```
+
+## 许可
+
+本项目采用 [MIT + NO CLAUDE (MITNC-1.0)](LICENSE) 许可：对除 Anthropic 及其模型与爬虫以外的所有人按 MIT 条款开放。
