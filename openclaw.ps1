@@ -679,6 +679,53 @@ function Get-ModelCost {
     return @{ input = $input; output = $output; cacheRead = 0; cacheWrite = 0 }
 }
 
+function Test-DirectMiniMax {
+    param([string]$BaseUrl)
+    return $BaseUrl.TrimEnd('/') -cin @('https://api.minimax.io/v1', 'https://api.minimaxi.com/v1')
+}
+
+function Test-MiniMaxText {
+    param([string]$ModelId)
+    return ($ModelId -split '/')[-1] -match '^minimax-(m\d|text)'
+}
+
+function Select-ModelChoices {
+    param([string[]]$ModelIds)
+    $current = @('minimax-m3.1-flash', 'minimax-m3.1-flash:free', 'minimax-m3.1-flash-free', 'minimax-m3', 'minimax-m4')
+    $choices = @($ModelIds | Where-Object {
+        $_ -and ((-not (Test-MiniMaxText $_)) -or ($current -contains ($_ -split '/')[-1]))
+    })
+    # Preserve discovery order except for putting Flash first.
+    $flash = @($choices | Where-Object { ($_ -split '/')[-1] -match '^minimax-m3\.1-flash(:free|-free)?$' })
+    $rest = @($choices | Where-Object { ($_ -split '/')[-1] -notmatch '^minimax-m3\.1-flash(:free|-free)?$' })
+    return @($flash) + @($rest)
+}
+
+function Get-ModelMetadata {
+    param([string]$ModelId, [string]$BaseUrl)
+    $meta = @{
+        contextWindow = 1048576
+        maxTokens     = 128000
+        input         = @('text', 'image')
+        cost          = Get-ModelCost $ModelId
+    }
+    # Gateway metadata must follow that gateway's contract.
+    if ((Test-DirectMiniMax $BaseUrl) -and $ModelId -cin @('MiniMax-M3.1-Flash', 'MiniMax-M3', 'MiniMax-M4')) {
+        $meta.contextWindow = 1000000
+        $meta.maxTokens = 524288
+        $meta.input = @('text', 'image', 'video')
+        $meta.cost = @{ input = 0.15; output = 0.60; cacheRead = 0.015; cacheWrite = $null }
+        if ($ModelId -ceq 'MiniMax-M3') {
+            # Standard tier up to 512k; longer prompts have tiered pricing.
+            $meta.cost = @{ input = 0.30; output = 1.20; cacheRead = 0.06; cacheWrite = $null }
+        } elseif ($ModelId -ceq 'MiniMax-M4') {
+            $meta.maxTokens = 262144
+            $meta.cost = @{ input = 0.80; output = 3.10; cacheRead = 0.05; cacheWrite = $null }
+        }
+    }
+    return $meta
+}
+
 function Add-ModelsFromProvider {
     param([string]$Name, [string]$BaseUrl, [string]$ApiKey)
 
@@ -694,19 +741,25 @@ function Add-ModelsFromProvider {
         return $false
     }
 
+    $json = Get-Content $script:OpenClawJson -Raw | ConvertFrom-Json
+    $previous = @($json.models.providers.$Name.models | Where-Object { $_.id })
+    $minimaxProvider = (Test-DirectMiniMax $BaseUrl) -or @(@($models) + $previous | Where-Object { Test-MiniMaxText $_.id }).Count -gt 0
+    $saved = if ($minimaxProvider) { $previous } else { @() }
     $modelArray = @()
-    foreach ($m in $models) {
-        if (-not $m.id) { continue }
-        $cost = Get-ModelCost $m.id
+    foreach ($id in (Select-ModelChoices @($models | ForEach-Object { $_.id }))) {
+        $existing = @($saved | Where-Object { $_.id -ceq $id })
+        if ($existing.Count -gt 0) { $modelArray += $existing[0]; continue }
+        $meta = Get-ModelMetadata $id $BaseUrl
         $modelArray += @{
-            id            = $m.id
-            name          = "$Name / $($m.id)"
-            input         = @('text', 'image')
-            contextWindow = 1048576
-            maxTokens     = 128000
-            cost          = $cost
+            id            = $id
+            name          = "$Name / $id"
+            input         = $meta.input
+            contextWindow = $meta.contextWindow
+            maxTokens     = $meta.maxTokens
+            cost          = $meta.cost
         }
     }
+    $modelArray += @($saved | Where-Object { $modelArray.id -cnotcontains $_.id })
 
     if ($modelArray.Count -eq 0) {
         UI-Err "无可用模型"
@@ -771,6 +824,7 @@ function Change-Model {
         }
     }
 
+    $modelNames = @(Select-ModelChoices $modelNames)
     if ($modelNames.Count -eq 0) { UI-Err "无可用模型"; Press-Enter; return }
 
     Ensure-Fzf
@@ -1231,6 +1285,12 @@ function Sync-OpenClawAPIModels {
             continue
         }
 
+        $minimaxProvider = (Test-DirectMiniMax $pval.baseUrl) -or @($remoteIds + @($pval.models.id) | Where-Object { Test-MiniMaxText $_ }).Count -gt 0
+        $remoteIds = @(Select-ModelChoices $remoteIds)
+        # Keep saved definitions and custom aliases on MiniMax-capable providers.
+        $remoteIds += @($pval.models | Where-Object {
+            $_.id -and $minimaxProvider -and $remoteIds -cnotcontains $_.id
+        } | ForEach-Object { [string]$_.id })
         $remoteSet = [System.Collections.Generic.HashSet[string]]::new()
         foreach ($rid in $remoteIds) { $remoteSet.Add($rid) | Out-Null }
 
@@ -1252,6 +1312,12 @@ function Sync-OpenClawAPIModels {
                 $nm = $template.PSObject.Copy()
                 $nm.id = $rid
                 if ($nm.name) { $nm.name = "$pname / $rid" }
+                if ((Test-DirectMiniMax $pval.baseUrl) -and $rid -cin @('MiniMax-M3.1-Flash', 'MiniMax-M3', 'MiniMax-M4')) {
+                    $meta = Get-ModelMetadata $rid $pval.baseUrl
+                    foreach ($key in $meta.Keys) {
+                        $nm | Add-Member -NotePropertyName $key -NotePropertyValue $meta[$key] -Force
+                    }
+                }
                 $newModels.Add($nm) | Out-Null
                 $addedCount++
             }
@@ -1265,7 +1331,8 @@ function Sync-OpenClawAPIModels {
             $newRefs = $newModels | ForEach-Object { "$pname/$($_.id)" }
             if ($json.agents.defaults.models) {
                 foreach ($mp in @($json.agents.defaults.models.PSObject.Properties)) {
-                    if ($mp.Name.StartsWith("$pname/") -and $newRefs -notcontains $mp.Name) {
+                    if ($mp.Name.StartsWith("$pname/") -and $newRefs -notcontains $mp.Name -and
+                        -not $minimaxProvider) {
                         $json.agents.defaults.models.PSObject.Properties.Remove($mp.Name)
                     }
                 }
